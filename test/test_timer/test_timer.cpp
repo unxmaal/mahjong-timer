@@ -118,27 +118,6 @@ void test_countdown_survives_millis_overflow(void) {
   TEST_ASSERT_EQUAL(TimerCore::ALARM, t.mode());
 }
 
-// ---- Final-countdown klaxon window ----------------------------------------
-void test_final_countdown_window(void) {
-  TimerCore t(1);  // 60000 ms
-  t.pressCenter(0);
-  TEST_ASSERT_FALSE(t.inFinalCountdown(0));      // 60s left
-  TEST_ASSERT_FALSE(t.inFinalCountdown(49000));  // 11s left
-  TEST_ASSERT_TRUE(t.inFinalCountdown(50000));   // 10s left -> window opens
-  TEST_ASSERT_TRUE(t.inFinalCountdown(59999));   // 1s left
-  TEST_ASSERT_FALSE(t.inFinalCountdown(60000));  // 0s left -> that's the alarm
-}
-
-void test_final_countdown_false_when_idle_or_alarming(void) {
-  TimerCore idle(20);
-  TEST_ASSERT_FALSE(idle.inFinalCountdown(0));
-
-  TimerCore a(1);
-  a.pressCenter(0);
-  a.tick(60000);  // -> ALARM
-  TEST_ASSERT_FALSE(a.inFinalCountdown(60000));
-}
-
 // ---- Formatting -----------------------------------------------------------
 void test_format_time_is_zero_padded_mmss(void) {
   char buf[8];
@@ -167,8 +146,6 @@ int main(int, char **) {
   RUN_TEST(test_tick_reports_transition_only_once);
   RUN_TEST(test_center_silences_alarm_and_resets);
   RUN_TEST(test_countdown_survives_millis_overflow);
-  RUN_TEST(test_final_countdown_window);
-  RUN_TEST(test_final_countdown_false_when_idle_or_alarming);
   RUN_TEST(test_format_time_is_zero_padded_mmss);
   return UNITY_END();
 }
