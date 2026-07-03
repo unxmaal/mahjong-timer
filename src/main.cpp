@@ -24,6 +24,7 @@
 #include <EasyButton.h>
 #include <Preferences.h>
 
+#include "ChimeSequencer.h"
 #include "TimerCore.h"
 
 // ---- TC001 pin map --------------------------------------------------------
@@ -54,18 +55,15 @@ Preferences prefs;
 TimerCore timer;
 
 // ---- Happy chime ----------------------------------------------------------
-// A little rising major arpeggio (C-E-G-C) with a rest, looped until dismissed.
-// freq 0 means silence for that step.
-struct Note {
-  uint16_t freq;
-  uint16_t ms;
-};
-static const Note CHIME[] = {
+// A little rising major arpeggio (C-E-G-C) with a trailing rest, played three
+// times when the timer finishes and then silent. freq 0 is a rest.
+static const ChimeSequencer::Note CHIME[] = {
     {523, 140}, {659, 140}, {784, 140}, {1047, 320}, {0, 260},
 };
-static const int CHIME_LEN = sizeof(CHIME) / sizeof(CHIME[0]);
-int chimeIdx = 0;
-uint32_t chimeStepStart = 0;
+static const uint8_t CHIME_LEN = sizeof(CHIME) / sizeof(CHIME[0]);
+static const uint8_t CHIME_REPEATS = 3;
+ChimeSequencer chime(CHIME, CHIME_LEN, CHIME_REPEATS);
+uint32_t alarmStartMs = 0;  // when the alarm began, for chime timing
 
 // ---- Shell state ----------------------------------------------------------
 bool needsRedraw = true;
@@ -84,14 +82,9 @@ static void setTone(int f) {
   }
 }
 
-// Step the looping chime; call every loop while the alarm is going.
-static void playChime(uint32_t now) {
-  if (now - chimeStepStart >= CHIME[chimeIdx].ms) {
-    chimeIdx = (chimeIdx + 1) % CHIME_LEN;
-    chimeStepStart = now;
-    setTone(CHIME[chimeIdx].freq);
-  }
-}
+// Drive the chime from elapsed time; call every loop while the alarm is going.
+// Goes (and stays) silent once it has played CHIME_REPEATS times.
+static void playChime(uint32_t now) { setTone(chime.freqAt(now - alarmStartMs)); }
 
 // ---- Rendering ------------------------------------------------------------
 static void drawDigits(const char *buf, uint16_t fg) {
@@ -173,9 +166,7 @@ void loop() {
   btnRight.read();
 
   if (timer.tick(now)) {  // just hit zero -> start the chime
-    chimeIdx = 0;
-    chimeStepStart = now;
-    setTone(CHIME[0].freq);
+    alarmStartMs = now;
     needsRedraw = true;
   }
 
