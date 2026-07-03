@@ -24,6 +24,7 @@ class TimerCore {
 
   static const uint16_t MIN_MINUTES = 1;
   static const uint16_t MAX_MINUTES = 99;
+  static const uint16_t FINAL_KLAXON_SECS = 10;  // per-second klaxon window
 
   explicit TimerCore(uint16_t minutes = 20) : setMinutes_(clamp(minutes)) {}
 
@@ -42,6 +43,15 @@ class TimerCore {
     }
     if (mode_ == ALARM) return 0;
     return static_cast<uint16_t>(setMinutes_ * 60u);  // IDLE
+  }
+
+  // True during the final seconds of a run, when the display inverts and a
+  // klaxon fires on each tick. False while idle, before the window, and once
+  // the alarm is going (0 seconds left).
+  bool inFinalCountdown(uint32_t now) const {
+    if (mode_ != RUNNING) return false;
+    uint16_t s = secondsRemaining(now);
+    return s > 0 && s <= FINAL_KLAXON_SECS;
   }
 
   // Adjust the duration (idle only). Returns true if the value changed.
