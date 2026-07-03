@@ -1,11 +1,11 @@
 // Mahjong game timer for the Ulanzi TC001.
 //
-// A dead-simple countdown timer on the 32x8 LED matrix with a loud two-tone
-// alarm when time runs out. Three buttons:
+// A dead-simple countdown timer on the 32x8 LED matrix with a cheerful chime
+// when time runs out.
 //
-//   O  (center)  start / silence the alarm / reset       -- does the right
-//                                                            thing for the
-//                                                            current state
+//   O  (center)  start / silence the chime / reset      -- does the right
+//                                                           thing for the
+//                                                           current state
 //   <  (left)    while idle: subtract one minute
 //   >  (right)   while idle: add one minute
 //
@@ -37,11 +37,14 @@
 #define MW 32  // matrix width
 #define MH 8   // matrix height
 #define BRIGHTNESS 70
+#define COL_BLACK 0
 
 CRGB leds[MW * MH];
 FastLED_NeoMatrix *matrix = new FastLED_NeoMatrix(
     leds, MW, MH,
     NEO_MATRIX_TOP + NEO_MATRIX_LEFT + NEO_MATRIX_ROWS + NEO_MATRIX_ZIGZAG);
+
+static uint16_t COL_GREEN, COL_CYAN, COL_AMBER, COL_RED;
 
 EasyButton btnLeft(BTN_LEFT_PIN);
 EasyButton btnMid(BTN_MID_PIN);
@@ -50,21 +53,50 @@ EasyButton btnRight(BTN_RIGHT_PIN);
 Preferences prefs;
 TimerCore timer;
 
-// Force the next frame to redraw regardless of the throttle.
-bool needsRedraw = true;
+// ---- Happy chime ----------------------------------------------------------
+// A little rising major arpeggio (C-E-G-C) with a rest, looped until dismissed.
+// freq 0 means silence for that step.
+struct Note {
+  uint16_t freq;
+  uint16_t ms;
+};
+static const Note CHIME[] = {
+    {523, 140}, {659, 140}, {784, 140}, {1047, 320}, {0, 260},
+};
+static const int CHIME_LEN = sizeof(CHIME) / sizeof(CHIME[0]);
+int chimeIdx = 0;
+uint32_t chimeStepStart = 0;
 
-// Color for the running countdown: calm with plenty of time, amber under
-// 5 minutes, red under 1 minute.
-static uint16_t runColor(uint16_t secLeft) {
-  if (secLeft <= 60) return matrix->Color(255, 0, 0);
-  if (secLeft <= 300) return matrix->Color(255, 130, 0);
-  return matrix->Color(0, 180, 255);
+// ---- Shell state ----------------------------------------------------------
+bool needsRedraw = true;
+uint16_t lastSec = 0xFFFF;
+int currentFreq = -1;  // last frequency handed to the buzzer
+
+// ---- Buzzer ---------------------------------------------------------------
+static void setTone(int f) {
+  if (f == currentFreq) return;
+  currentFreq = f;
+  if (f <= 0) {
+    noTone(BUZZER_PIN);
+    digitalWrite(BUZZER_PIN, LOW);  // passive buzzer: park the pin low
+  } else {
+    tone(BUZZER_PIN, f);
+  }
 }
 
-// Draw "MM:SS" centered on the matrix in the given color.
-static void drawTime(const char *buf, uint16_t color) {
-  matrix->fillScreen(0);
-  matrix->setTextColor(color);
+// Step the looping chime; call every loop while the alarm is going.
+static void playChime(uint32_t now) {
+  if (now - chimeStepStart >= CHIME[chimeIdx].ms) {
+    chimeIdx = (chimeIdx + 1) % CHIME_LEN;
+    chimeStepStart = now;
+    setTone(CHIME[chimeIdx].freq);
+  }
+}
+
+// ---- Rendering ------------------------------------------------------------
+static void drawDigits(const char *buf, uint16_t fg) {
+  matrix->fillScreen(COL_BLACK);
+  matrix->setTextColor(fg);
   int16_t x1, y1;
   uint16_t w, h;
   matrix->getTextBounds(buf, 0, 0, &x1, &y1, &w, &h);
@@ -74,17 +106,22 @@ static void drawTime(const char *buf, uint16_t color) {
 }
 
 static void blankScreen() {
-  matrix->fillScreen(0);
+  matrix->fillScreen(COL_BLACK);
   matrix->show();
 }
 
-// ---- Button handlers: translate presses into TimerCore events -------------
+// Running countdown color: calm with time to spare, amber under 5 min, red
+// under 1 min.
+static uint16_t runColor(uint16_t secLeft) {
+  if (secLeft <= 60) return COL_RED;
+  if (secLeft <= 300) return COL_AMBER;
+  return COL_CYAN;
+}
+
+// ---- Button handlers ------------------------------------------------------
 static void onMid() {
   timer.pressCenter(millis());
-  if (timer.mode() == TimerCore::IDLE) {  // stopped -> park the buzzer low
-    noTone(BUZZER_PIN);
-    digitalWrite(BUZZER_PIN, LOW);
-  }
+  if (timer.mode() == TimerCore::IDLE) setTone(0);  // silence on stop/reset
   needsRedraw = true;
 }
 
@@ -115,6 +152,11 @@ void setup() {
   matrix->setTextWrap(false);
   matrix->setBrightness(BRIGHTNESS);
 
+  COL_GREEN = matrix->Color(0, 180, 60);
+  COL_CYAN = matrix->Color(0, 180, 255);
+  COL_AMBER = matrix->Color(255, 130, 0);
+  COL_RED = matrix->Color(255, 0, 0);
+
   btnLeft.begin();
   btnMid.begin();
   btnRight.begin();
@@ -130,55 +172,55 @@ void loop() {
   btnMid.read();
   btnRight.read();
 
-  if (timer.tick(now)) {  // just crossed zero -> alarm begins
+  if (timer.tick(now)) {  // just hit zero -> start the chime
+    chimeIdx = 0;
+    chimeStepStart = now;
+    setTone(CHIME[0].freq);
     needsRedraw = true;
   }
+
+  uint16_t sec = timer.secondsRemaining(now);
 
   switch (timer.mode()) {
     case TimerCore::IDLE: {
       if (needsRedraw) {
         char buf[8];
         timer.formatTime(now, buf, sizeof(buf));
-        drawTime(buf, matrix->Color(0, 180, 60));  // green: ready
-        needsRedraw = false;
+        drawDigits(buf, COL_GREEN);  // green: ready
       }
       break;
     }
 
     case TimerCore::RUNNING: {
-      static uint16_t lastSec = 0xFFFF;
-      uint16_t sec = timer.secondsRemaining(now);
       if (needsRedraw || sec != lastSec) {
         char buf[8];
         timer.formatTime(now, buf, sizeof(buf));
-        drawTime(buf, runColor(sec));
-        lastSec = sec;
-        needsRedraw = false;
+        drawDigits(buf, runColor(sec));
       }
       break;
     }
 
     case TimerCore::ALARM: {
-      // Loud two-tone warble, display flashing red in sync, until the center
-      // button is pressed.
-      static bool phase = false;
-      static uint32_t lastToggle = 0;
-      if (needsRedraw) {  // fresh entry into the alarm
-        lastToggle = now - 250;
-        phase = false;
-        needsRedraw = false;
-      }
-      if (now - lastToggle >= 250) {
-        lastToggle = now;
-        phase = !phase;
-        tone(BUZZER_PIN, phase ? 2500 : 3500);
-        if (phase) {
-          drawTime("00:00", matrix->Color(255, 0, 0));
-        } else {
+      playChime(now);
+      // Gently blink a green 00:00 in time with the chime, until dismissed.
+      static uint32_t lastBlink = 0;
+      static bool on = false;
+      if (needsRedraw) {
+        on = true;
+        lastBlink = now;
+        drawDigits("00:00", COL_GREEN);
+      } else if (now - lastBlink >= 400) {
+        lastBlink = now;
+        on = !on;
+        if (on)
+          drawDigits("00:00", COL_GREEN);
+        else
           blankScreen();
-        }
       }
       break;
     }
   }
+
+  lastSec = sec;
+  needsRedraw = false;
 }

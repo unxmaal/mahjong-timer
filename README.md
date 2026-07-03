@@ -1,7 +1,7 @@
 # Mahjong Timer (Ulanzi TC001)
 
 A minimal countdown timer for the Ulanzi TC001 pixel clock. Counts down a set
-number of minutes on the 32x8 LED matrix and sounds a loud two-tone alarm when
+number of minutes on the 32x8 LED matrix and plays a cheerful chime when
 time runs out. Built for running mahjong rounds, so the controls are one-thumb
 simple.
 
